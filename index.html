@@ -627,7 +627,7 @@
   $("btnStart").onclick = () => {
     if (navigator.vibrate) navigator.vibrate(20);
     if (opt.aire) ask("¿El coche está al aire libre?", "Nunca arranques en un garaje cerrado. Comprueba también punto muerto y freno de mano.", "Sí, arrancar", doStart);
-    else ask("¿Arrancar el motor?", "Se pondrá el contacto, precalentará y arrancará.", "Arrancar", doStart);
+    else { toast("Arrancando…", "info"); doStart(); }
   };
   function doStart() { send("START"); }
   function resetSlide() {}
@@ -1030,7 +1030,7 @@
 
   // App instalable (Android / iPhone)
   // ---------- Actualizaciones de la app ----------
-  const APP_VER = "1.5.3";
+  const APP_VER = "1.5.4";
   $("appVer").textContent = APP_VER;
   let swReg = null;
   if ("serviceWorker" in navigator && location.protocol === "https:") {
