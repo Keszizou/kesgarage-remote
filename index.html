@@ -1,7 +1,8 @@
 <!DOCTYPE html>
-<html lang="es">
+<html lang="es" translate="no" class="notranslate">
 <head>
 <meta charset="utf-8">
+<meta name="google" content="notranslate">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <meta name="theme-color" content="#060a11">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -328,6 +329,7 @@
       <div class="card list">
         <div class="item"><div class="grow"><b id="sDev">Sin conectar</b><small id="sDevSub">KesGarage · Bluetooth</small></div><button class="badge b" id="btnDisc" style="padding:7px 12px;font-size:13px">Conectar</button></div>
         <div class="item"><div class="grow"><b>Versión</b><small>App <span id="appVer">—</span> · placa <span id="sVer">—</span></small></div><button class="btn ghost" style="height:40px;padding:0 14px;font-size:14px" id="btnUpd">Actualizar</button></div>
+        <div class="item"><div class="grow"><b>Salir de la app</b><small>Desconecta el Bluetooth y cierra</small></div><button class="btn ghost" style="height:40px;padding:0 14px;font-size:14px;color:#ff8080" data-exit>Salir</button></div>
       </div>
       <p class="muted center" style="margin:18px 0 0">KesGarage Remote · prototipo para uso propio</p>
     </section>
@@ -350,7 +352,15 @@
     <button class="btn prim" id="btnConnect">Conectar</button>
     <button class="btn ghost" id="btnDemo">Probar en modo demo</button>
     <button class="btn ghost" id="btnConClose">Ahora no</button>
+    <button class="btn ghost" data-exit style="color:#ff8080">Salir de la app</button>
   </div>
+</div></div>
+
+<!-- Salir -->
+<div class="overlay" id="ovBye"><div class="sheet center">
+  <h3>Desconectado</h3>
+  <p>Ya puedes cerrar la app con el botón <b>Atrás</b> o quitándola de la multitarea.</p>
+  <div class="btns"><button class="btn prim" id="btnBack">Volver a la app</button></div>
 </div></div>
 
 <!-- PIN -->
@@ -791,9 +801,21 @@
     if (qs.get("v")) setTimeout(() => showView(qs.get("v")), 200);
   } else setTimeout(() => openOv("ovConnect"), 400);
 
+  // ---------- Salir ----------
+  function exitApp() {
+    const running = S.st && /MARCHA|ARRANC|PRECAL/i.test(JSON.stringify(S.st.st || ""));
+    disconnect();
+    if (running) toast("El motor sigue: se parará solo al acabar el tiempo", "info");
+    document.querySelectorAll(".overlay.on").forEach(o => o.classList.remove("on"));
+    setTimeout(() => { try { window.close(); } catch {} }, running ? 1200 : 150);
+    setTimeout(() => openOv("ovBye"), running ? 1600 : 500);   // si Android no deja cerrarla
+  }
+  document.querySelectorAll("[data-exit]").forEach(b => b.onclick = exitApp);
+  $("btnBack").onclick = () => { closeOv("ovBye"); openOv("ovConnect"); };
+
   // App instalable (Android / iPhone)
   // ---------- Actualizaciones de la app ----------
-  const APP_VER = "1.2";
+  const APP_VER = "1.3";
   $("appVer").textContent = APP_VER;
   let swReg = null;
   if ("serviceWorker" in navigator && location.protocol === "https:") {
