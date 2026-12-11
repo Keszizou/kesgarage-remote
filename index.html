@@ -322,11 +322,15 @@
         <div class="muted">La placa se conecta a tu Wi-Fi y al servidor MQTT, y así puedes usar la app desde cualquier sitio con internet. Las claves se mandan a la placa por Bluetooth y se guardan en ella y en esta tablet.</div>
         <div class="item" style="padding:10px 0 4px"><div class="grow"><b>Estado</b><small id="netSt">Conecta por Bluetooth para ver el estado</small></div></div>
         <small class="mt" style="display:block">Wi-Fi: nombre de la red</small>
-        <input type="text" id="nSsid" placeholder="Ej.: MiWifi_Casa" autocomplete="off">
+        <div style="display:flex;gap:8px">
+          <input type="text" id="nSsid" placeholder="Elige tu red o escríbela" autocomplete="off">
+          <button class="btn ghost" style="height:46px;padding:0 14px;white-space:nowrap" id="btnScan">Buscar redes</button>
+        </div>
+        <div id="scanList" style="display:none;margin-top:8px;border:1px solid var(--line2);border-radius:12px;overflow:hidden"></div>
         <input class="mt" type="password" id="nPass" placeholder="Contraseña de la Wi-Fi" autocomplete="new-password">
         <small class="mt" style="display:block">Servidor MQTT (EMQX Cloud)</small>
-        <input type="text" id="nHost" placeholder="xxxxxxxx.ala.eu-central-1.emqxsl.com" autocomplete="off" autocapitalize="off">
-        <input class="mt" type="text" id="nUser" placeholder="Usuario del servidor" autocomplete="off" autocapitalize="off">
+        <input type="text" id="nHost" placeholder="Servidor MQTT" value="x1619621.aka.eu-central-1.emqxsl.com" autocomplete="off" autocapitalize="off">
+        <input class="mt" type="text" id="nUser" placeholder="Usuario del servidor" value="kesgarage" autocomplete="off" autocapitalize="off">
         <input class="mt" type="password" id="nMPass" placeholder="Contraseña del servidor" autocomplete="new-password">
         <div style="display:flex;gap:8px" class="mt">
           <button class="btn prim" style="flex:1" id="btnNetSave">Guardar y conectar</button>
@@ -478,6 +482,7 @@
         }
         render(); break;
       case "cfg": S.cfg = m; renderCfg(); break;
+      case "scan": renderScan(m.l || []); break;
       case "net": S.net = m; if (m.id) Net.saveId(m.id); renderNet(); break;
       case "hb": S.hist = []; break;
       case "h": S.hist.push(m); break;
@@ -955,14 +960,36 @@
     const n = S.net;
     if (!n) return;
     if (document.activeElement !== $("nSsid") && !$("nSsid").value) $("nSsid").value = n.ssid || "";
-    if (document.activeElement !== $("nHost") && !$("nHost").value) $("nHost").value = n.host || "";
-    if (document.activeElement !== $("nUser") && !$("nUser").value) $("nUser").value = n.user || "";
+    if (document.activeElement !== $("nHost") && n.host) $("nHost").value = n.host;
+    if (document.activeElement !== $("nUser") && n.user) $("nUser").value = n.user;
     $("nPass").placeholder = n.hasPass ? "Contraseña de la Wi-Fi (guardada)" : "Contraseña de la Wi-Fi";
     $("nMPass").placeholder = n.hasMPass ? "Contraseña del servidor (guardada)" : "Contraseña del servidor";
     $("netSt").textContent = !n.en ? "Internet desactivado" :
       (n.wifi ? `Wi-Fi conectada (${n.rssi} dBm, ${n.ip})` : "Buscando la Wi-Fi…") + " · " +
       (n.mqtt ? "servidor conectado ✓" : n.wifi ? "conectando al servidor…" : "sin servidor") + ` · ID ${n.id}`;
   }
+
+  function renderScan(list) {
+    const box = $("scanList");
+    if (!list.length) { box.style.display = "none"; toast("No se ve ninguna red Wi-Fi", "warn"); return; }
+    const bars = (r) => r > -55 ? "▂▄▆█" : r > -67 ? "▂▄▆" : r > -78 ? "▂▄" : "▂";
+    box.innerHTML = list.map((w, i) =>
+      `<button data-i="${i}" style="display:flex;width:100%;align-items:center;gap:10px;padding:12px 14px;border-bottom:1px solid var(--line);text-align:left">
+        <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${w.s.replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]))}</span>
+        <span style="color:var(--muted);font-size:12px">${w.o ? "abierta" : "🔒"}</span>
+        <span style="color:var(--blue2);font-size:13px;letter-spacing:-1px;width:34px;text-align:right">${bars(w.r)}</span></button>`).join("");
+    box.style.display = "block";
+    box.querySelectorAll("button").forEach(b => b.onclick = () => {
+      const w = list[+b.dataset.i];
+      $("nSsid").value = w.s; box.style.display = "none";
+      if (!w.o) setTimeout(() => $("nPass").focus(), 50);
+    });
+  }
+  $("btnScan").onclick = () => {
+    if (S.via !== "ble" || !rx || !S.auth) { toast("Para buscar redes conecta por Bluetooth", "warn"); return; }
+    $("scanList").style.display = "none";
+    send("NET SCAN");
+  };
   const wait = (ms) => new Promise(r => setTimeout(r, ms));
   $("btnNetSave").onclick = async () => {
     if (S.via !== "ble" || !rx || !S.auth) { toast("Para configurar internet conecta por Bluetooth", "warn"); return; }
@@ -1000,7 +1027,7 @@
 
   // App instalable (Android / iPhone)
   // ---------- Actualizaciones de la app ----------
-  const APP_VER = "1.5.1";
+  const APP_VER = "1.5.2";
   $("appVer").textContent = APP_VER;
   let swReg = null;
   if ("serviceWorker" in navigator && location.protocol === "https:") {
