@@ -472,16 +472,14 @@
   }
 
   // ---------- Bluetooth ----------
-  async function connect() {
-    if (!navigator.bluetooth) {
-      $("conTxt").innerHTML = "Este navegador no permite Bluetooth.<br>En <b>iPhone</b> abre esta página con la app <b>Bluefy</b>. En <b>Android</b>, con <b>Chrome</b>.";
-      openOv("ovConnect"); return;
-    }
+  let userDisc = false, retryT = null, linking = false;
+  const withTimeout = (p, ms) => Promise.race([p, new Promise((_, r) => setTimeout(() => r(new Error("tiempo agotado")), ms))]);
+  async function link(d) {
+    if (linking) return; linking = true;
     try {
+      if (dev !== d) { dev = d; dev.addEventListener("gattserverdisconnected", onDisc); }
       S.link = "conn"; render();
-      dev = await navigator.bluetooth.requestDevice({ filters: [{ namePrefix: "KesGarage" }], optionalServices: [UUID_SRV] });
-      dev.addEventListener("gattserverdisconnected", onDisc);
-      const gatt = await dev.gatt.connect();
+      const gatt = await withTimeout(dev.gatt.connect(), 12000);
       const svc = await gatt.getPrimaryService(UUID_SRV);
       rx = await svc.getCharacteristic(UUID_RX);
       tx = await svc.getCharacteristic(UUID_TX);
@@ -492,22 +490,77 @@
         while ((i = rxBuf.indexOf("\n")) >= 0) { const l = rxBuf.slice(0, i).trim(); rxBuf = rxBuf.slice(i + 1); if (l) onLine(l); }
         if (rxBuf.length > 2000) rxBuf = "";
       });
+      userDisc = false; clearTimeout(retryT);
       S.link = "on"; S.demo = false; closeOv("ovConnect"); render();
       const saved = store.get("pin", null);
       if (saved && !opt.askPin) { pinTry = saved; send("AUTH " + saved); } else openPin();
+      return true;
+    } catch (e) {
+      try { if (dev && dev.gatt.connected) dev.gatt.disconnect(); } catch {}
+      S.link = "off"; render();
+      throw e;
+    } finally { linking = false; }
+  }
+  async function connect() {
+    if (!navigator.bluetooth) {
+      $("conTxt").innerHTML = "Este navegador no permite Bluetooth.<br>En <b>iPhone</b> abre esta página con la app <b>Bluefy</b>. En <b>Android</b>, con <b>Chrome</b>.";
+      openOv("ovConnect"); return;
+    }
+    try {
+      const d = await navigator.bluetooth.requestDevice({ filters: [{ namePrefix: "KesGarage" }], optionalServices: [UUID_SRV] });
+      await link(d);
     } catch (e) {
       S.link = "off"; render();
       if (e && e.name !== "NotFoundError") toast("No se pudo conectar: " + (e.message || e), "err");
     }
   }
+  // Conexión automática: la tablet recuerda la placa y conecta sola al abrir o al volver a estar en rango
+  const canRemember = !!(navigator.bluetooth && navigator.bluetooth.getDevices);
+  async function autoConnect() {
+    if (!canRemember || S.link !== "off" || S.demo) return false;
+    let list = [];
+    try { list = await navigator.bluetooth.getDevices(); } catch { return false; }
+    const d = list.find(x => (x.name || "").startsWith("KesGarage")) || list[0];
+    if (!d) return false;
+    $("conTxt").innerHTML = "Buscando tu coche…<br><small>Conectará solo en cuanto esté en rango.</small>";
+    openOv("ovConnect");
+    try { await link(d); return true; } catch {}
+    // No está en rango: esperar a oír su señal
+    if (d.watchAdvertisements) {
+      try {
+        const ac = new AbortController();
+        d.addEventListener("advertisementreceived", async function h() {
+          if (S.link !== "off") return;
+          d.removeEventListener("advertisementreceived", h); ac.abort();
+          try { await link(d); } catch { retryLater(); }
+        });
+        await d.watchAdvertisements({ signal: ac.signal });
+        return true;
+      } catch {}
+    }
+    retryLater(); return true;
+  }
+  function retryLater() {
+    clearTimeout(retryT);
+    if (userDisc || S.demo || !dev) return;
+    retryT = setTimeout(async () => {
+      if (S.link !== "off" || userDisc || document.hidden) { if (S.link === "off" && !userDisc) retryLater(); return; }
+      try { await link(dev); } catch { retryLater(); }
+    }, 4000);
+  }
   function onDisc() {
+    const was = S.link === "on";
     S.link = "off"; S.auth = false; rx = tx = null; render();
-    toast("Conexión perdida con el coche", "warn");
+    if (userDisc) return;
+    if (was) toast("Conexión perdida: reconectando…", "warn");
+    retryLater();
   }
   function disconnect() {
     if (S.demo) { S.demo = false; Demo.stop(); $("demoTag").classList.remove("on"); S.link = "off"; S.auth = false; S.st = null; render(); return; }
+    userDisc = true; clearTimeout(retryT);
     if (dev && dev.gatt.connected) dev.gatt.disconnect();
   }
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && S.link === "off" && !userDisc && !S.demo) { if (dev) retryLater(); else autoConnect(); } });
   $("btnBt").onclick = () => (S.link === "on" ? showView("seg") : openOv("ovConnect"));
   $("btnConnect").onclick = connect;
   $("btnConClose").onclick = () => closeOv("ovConnect");
@@ -799,7 +852,12 @@
     startDemo();
     if (qs.get("demo") === "run") setTimeout(() => send("START FORCE"), 300);
     if (qs.get("v")) setTimeout(() => showView(qs.get("v")), 200);
-  } else setTimeout(() => openOv("ovConnect"), 400);
+  } else setTimeout(async () => {
+    if (await autoConnect()) return;
+    if (!canRemember && /Android/i.test(navigator.userAgent) && navigator.bluetooth)
+      $("conTxt").innerHTML = "Acércate al coche y pulsa Conectar. Elige <b>KesGarage</b> en la lista.<br><small style='color:#8a97aa'>Para que conecte sola cada vez: en Chrome abre <b>chrome://flags</b>, busca <b>Web Bluetooth new permissions backend</b>, ponlo en <b>Enabled</b> y reinicia Chrome.</small>";
+    openOv("ovConnect");
+  }, 400);
 
   // ---------- Salir ----------
   function exitApp() {
@@ -815,7 +873,7 @@
 
   // App instalable (Android / iPhone)
   // ---------- Actualizaciones de la app ----------
-  const APP_VER = "1.3";
+  const APP_VER = "1.4";
   $("appVer").textContent = APP_VER;
   let swReg = null;
   if ("serviceWorker" in navigator && location.protocol === "https:") {
