@@ -496,13 +496,14 @@
   }
 
   // ---------- Bluetooth ----------
-  let userDisc = false, retryT = null, linking = false;
+  let userDisc = false, retryT = null, linking = false, netActive = false;
   const withTimeout = (p, ms) => Promise.race([p, new Promise((_, r) => setTimeout(() => r(new Error("tiempo agotado")), ms))]);
   async function link(d) {
     if (linking) return; linking = true;
     try {
       if (dev !== d) { dev = d; dev.addEventListener("gattserverdisconnected", onDisc); }
-      S.link = "conn"; render();
+      netActive = S.via === "net" && S.link !== "off";     // ya conectado por internet: buscar Bluetooth sin tocar el estado
+      if (!netActive) { S.link = "conn"; render(); }
       const gatt = await withTimeout(dev.gatt.connect(), 12000);
       const svc = await gatt.getPrimaryService(UUID_SRV);
       rx = await svc.getCharacteristic(UUID_RX);
@@ -522,7 +523,7 @@
       return true;
     } catch (e) {
       try { if (dev && dev.gatt.connected) dev.gatt.disconnect(); } catch {}
-      S.link = "off"; render();
+      if (!netActive) { S.link = "off"; render(); }
       throw e;
     } finally { linking = false; }
   }
@@ -535,7 +536,7 @@
       const d = await navigator.bluetooth.requestDevice({ filters: [{ namePrefix: "KesGarage" }], optionalServices: [UUID_SRV] });
       await link(d);
     } catch (e) {
-      S.link = "off"; render();
+      if (!(S.via === "net" && S.link !== "off")) { S.link = "off"; render(); }
       if (e && e.name !== "NotFoundError") toast("No se pudo conectar: " + (e.message || e), "err");
     }
   }
@@ -569,7 +570,8 @@
     clearTimeout(retryT);
     if (userDisc || S.demo || !dev) return;
     retryT = setTimeout(async () => {
-      if (S.link !== "off" || userDisc || document.hidden) { if (S.link === "off" && !userDisc) retryLater(); return; }
+      const bleBusy = S.via === "ble" && S.link !== "off";
+      if (bleBusy || userDisc || document.hidden || rx) { if (!rx && !userDisc) retryLater(); return; }
       try { await link(dev); } catch { retryLater(); }
     }, 4000);
   }
@@ -885,6 +887,7 @@
     Net.start();
     if (await autoConnect()) return;
     if (Net.configured()) { $("conTxt").innerHTML = "Conectando por internet…<br><small>O pulsa Conectar si estás junto al coche.</small>"; }
+    if (S.link === "on") return;
     if (!canRemember && /Android/i.test(navigator.userAgent) && navigator.bluetooth)
       $("conTxt").innerHTML = "Acércate al coche y pulsa Conectar. Elige <b>KesGarage</b> en la lista.<br><small style='color:#8a97aa'>Para que conecte sola cada vez: en Chrome abre <b>chrome://flags</b>, busca <b>Web Bluetooth new permissions backend</b>, ponlo en <b>Enabled</b> y reinicia Chrome.</small>";
     openOv("ovConnect");
@@ -1027,7 +1030,7 @@
 
   // App instalable (Android / iPhone)
   // ---------- Actualizaciones de la app ----------
-  const APP_VER = "1.5.2";
+  const APP_VER = "1.5.3";
   $("appVer").textContent = APP_VER;
   let swReg = null;
   if ("serviceWorker" in navigator && location.protocol === "https:") {
