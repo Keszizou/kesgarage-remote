@@ -327,7 +327,7 @@
       <h2>Conexión</h2>
       <div class="card list">
         <div class="item"><div class="grow"><b id="sDev">Sin conectar</b><small id="sDevSub">KesGarage · Bluetooth</small></div><button class="badge b" id="btnDisc" style="padding:7px 12px;font-size:13px">Conectar</button></div>
-        <div class="item"><div class="grow"><b>Versión</b><small>App 1.0 · placa <span id="sVer">—</span></small></div></div>
+        <div class="item"><div class="grow"><b>Versión</b><small>App <span id="appVer">—</span> · placa <span id="sVer">—</span></small></div><button class="btn ghost" style="height:40px;padding:0 14px;font-size:14px" id="btnUpd">Actualizar</button></div>
       </div>
       <p class="muted center" style="margin:18px 0 0">KesGarage Remote · prototipo para uso propio</p>
     </section>
@@ -790,10 +790,39 @@
     if (qs.get("demo") === "run") setTimeout(() => send("START FORCE"), 300);
     if (qs.get("v")) setTimeout(() => showView(qs.get("v")), 200);
   } else setTimeout(() => openOv("ovConnect"), 400);
-})();
 
   // App instalable (Android / iPhone)
-  if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(()=>{});
+  // ---------- Actualizaciones de la app ----------
+  const APP_VER = "1.2";
+  $("appVer").textContent = APP_VER;
+  let swReg = null;
+  if ("serviceWorker" in navigator && location.protocol === "https:") {
+    const hadSW = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener("controllerchange", () => {
+      if (!hadSW || sessionStorage.getItem("kgUpd")) return;      // primera instalación: no recargar
+      sessionStorage.setItem("kgUpd", "1");
+      if (S.link === "on" && !S.demo) { toast("Hay una versión nueva: se aplicará al volver a abrir la app", "info"); return; }
+      toast("App actualizada", "ok"); setTimeout(() => location.reload(), 900);
+    });
+    navigator.serviceWorker.register("sw.js").then(r => { swReg = r; r.update().catch(()=>{}); }).catch(()=>{});
+    document.addEventListener("visibilitychange", () => { if (!document.hidden && swReg) swReg.update().catch(()=>{}); });
+  }
+  $("btnUpd").onclick = async () => {
+    if (!swReg) { toast("Las actualizaciones solo funcionan con la app instalada", "warn"); return; }
+    toast("Buscando actualización…", "info");
+    try {
+      const r = await fetch("index.html?v=" + Date.now(), { cache: "no-store" }).then(x => x.text());
+      const v = (r.match(/const APP_VER = "([^"]+)"/) || [])[1];
+      await swReg.update();
+      if (v && v !== APP_VER) {
+        if (S.link === "on" && !S.demo) { toast("Versión " + v + " disponible: desconecta y pulsa otra vez para instalarla", "warn"); return; }
+        toast("Instalando versión " + v + "…", "ok"); sessionStorage.setItem("kgUpd", "1");
+        setTimeout(() => location.reload(), 900);
+      } else toast("Ya tienes la última versión", "ok");
+    } catch { toast("Sin conexión a internet", "err"); }
+  };
+})();
+
   // Bloquea el menú de mantener pulsado, salvo en los campos de texto
   document.addEventListener("contextmenu", e => { if (!e.target.closest("input, textarea")) e.preventDefault(); });
 </script>
