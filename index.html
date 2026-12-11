@@ -317,6 +317,23 @@
         <div class="item"><div class="grow"><b>Pedir PIN al abrir la app</b><small>Si no, se recuerda en este móvil</small></div><label class="sw"><input type="checkbox" id="optAskPin"><span></span></label></div>
       </div>
 
+      <h2>Internet (Wi-Fi + servidor)</h2>
+      <div class="card pad">
+        <div class="muted">La placa se conecta a tu Wi-Fi y al servidor MQTT, y así puedes usar la app desde cualquier sitio con internet. Las claves se mandan a la placa por Bluetooth y se guardan en ella y en esta tablet.</div>
+        <div class="item" style="padding:10px 0 4px"><div class="grow"><b>Estado</b><small id="netSt">Conecta por Bluetooth para ver el estado</small></div></div>
+        <small class="mt" style="display:block">Wi-Fi: nombre de la red</small>
+        <input type="text" id="nSsid" placeholder="Ej.: MiWifi_Casa" autocomplete="off">
+        <input class="mt" type="password" id="nPass" placeholder="Contraseña de la Wi-Fi" autocomplete="new-password">
+        <small class="mt" style="display:block">Servidor (HiveMQ Cloud)</small>
+        <input type="text" id="nHost" placeholder="xxxxxxxx.s1.eu.hivemq.cloud" autocomplete="off" autocapitalize="off">
+        <input class="mt" type="text" id="nUser" placeholder="Usuario del servidor" autocomplete="off" autocapitalize="off">
+        <input class="mt" type="password" id="nMPass" placeholder="Contraseña del servidor" autocomplete="new-password">
+        <div style="display:flex;gap:8px" class="mt">
+          <button class="btn prim" style="flex:1" id="btnNetSave">Guardar y conectar</button>
+          <button class="btn ghost" style="height:56px;padding:0 16px" id="btnNetOff">Apagar</button>
+        </div>
+      </div>
+
       <h2>PIN de la placa</h2>
       <div class="card pad">
         <div class="muted">El PIN protege el Bluetooth: sin él la placa no obedece. Por defecto 1234, cámbialo.</div>
@@ -407,7 +424,7 @@
   const opt = { aire: store.get("aire", true), askPin: store.get("askPin", false) };
 
   // ---------- Estado de la app ----------
-  const S = { link: "off", auth: false, st: null, cfg: null, hist: [], volts: [], demo: false };
+  const S = { link: "off", via: "ble", auth: false, st: null, cfg: null, net: null, hist: [], volts: [], demo: false };
   let dev = null, rx = null, tx = null, rxBuf = "", writeChain = Promise.resolve(), pending = 0;
 
   // ---------- Toast ----------
@@ -435,6 +452,7 @@
   // ---------- Transporte (Bluetooth o demo) ----------
   function send(cmd) {
     if (S.demo) { Demo.recv(cmd); return Promise.resolve(); }
+    if (!rx && S.via === "net") return Net.send(cmd);
     if (!rx) return Promise.resolve();
     if (cmd === "CRANK" && pending > 2) return Promise.resolve();   // no atascar la cola con el latido
     pending++;
@@ -460,6 +478,7 @@
         }
         render(); break;
       case "cfg": S.cfg = m; renderCfg(); break;
+      case "net": S.net = m; if (m.id) Net.saveId(m.id); renderNet(); break;
       case "hb": S.hist = []; break;
       case "h": S.hist.push(m); break;
       case "he": renderHist(); break;
@@ -491,7 +510,8 @@
         if (rxBuf.length > 2000) rxBuf = "";
       });
       userDisc = false; clearTimeout(retryT);
-      S.link = "on"; S.demo = false; closeOv("ovConnect"); render();
+      Net.stop();
+      S.link = "on"; S.via = "ble"; S.demo = false; closeOv("ovConnect"); render();
       const saved = store.get("pin", null);
       if (saved && !opt.askPin) { pinTry = saved; send("AUTH " + saved); } else openPin();
       return true;
@@ -554,10 +574,12 @@
     if (userDisc) return;
     if (was) toast("Conexión perdida: reconectando…", "warn");
     retryLater();
+    Net.start();
   }
   function disconnect() {
     if (S.demo) { S.demo = false; Demo.stop(); $("demoTag").classList.remove("on"); S.link = "off"; S.auth = false; S.st = null; render(); return; }
     userDisc = true; clearTimeout(retryT);
+    if (S.via === "net") { Net.stop(); S.link = "off"; S.auth = false; render(); return; }
     if (dev && dev.gatt.connected) dev.gatt.disconnect();
   }
   document.addEventListener("visibilitychange", () => { if (!document.hidden && S.link === "off" && !userDisc && !S.demo) { if (dev) retryLater(); else autoConnect(); } });
@@ -729,10 +751,12 @@
     const st = S.st, on = S.link === "on" && S.auth;
     // conexión
     $("btDot").classList.toggle("on", S.link === "on" && S.auth);
+    $("tConL").textContent = S.via === "net" ? "Internet" : "Bluetooth";
     $("tCon").textContent = S.demo ? "Demo" : S.link === "on" ? (S.auth ? "En línea" : "Sin PIN") : S.link === "conn" ? "…" : "Off";
     $("tCon").className = "val " + (S.link === "on" ? (S.auth ? "g" : "a") : "m");
     $("stLock").classList.toggle("ok", on);
-    $("sDev").textContent = S.link === "on" ? (S.demo ? "Placa simulada (demo)" : (dev && dev.name) || "KesGarage") : "Sin conectar";
+    $("sDev").textContent = S.link === "on" ? (S.demo ? "Placa simulada (demo)" : S.via === "net" ? "KesGarage (por internet)" : (dev && dev.name) || "KesGarage") : "Sin conectar";
+    $("sDevSub").textContent = S.via === "net" ? "KesGarage · Internet" : "KesGarage · Bluetooth";
     $("btnDisc").textContent = S.link === "on" ? "Desconectar" : "Conectar";
     // estado
     const dot = $("stDot"), hero = $("hero");
@@ -853,12 +877,115 @@
     if (qs.get("demo") === "run") setTimeout(() => send("START FORCE"), 300);
     if (qs.get("v")) setTimeout(() => showView(qs.get("v")), 200);
   } else setTimeout(async () => {
+    Net.start();
     if (await autoConnect()) return;
+    if (Net.configured()) { $("conTxt").innerHTML = "Conectando por internet…<br><small>O pulsa Conectar si estás junto al coche.</small>"; }
     if (!canRemember && /Android/i.test(navigator.userAgent) && navigator.bluetooth)
       $("conTxt").innerHTML = "Acércate al coche y pulsa Conectar. Elige <b>KesGarage</b> en la lista.<br><small style='color:#8a97aa'>Para que conecte sola cada vez: en Chrome abre <b>chrome://flags</b>, busca <b>Web Bluetooth new permissions backend</b>, ponlo en <b>Enabled</b> y reinicia Chrome.</small>";
     openOv("ovConnect");
   }, 400);
 
+
+  // ---------- Internet (MQTT por WebSocket seguro) ----------
+  const Net = (() => {
+    let cli = null, pingT = null, starting = false, onlineSeen = null;
+    const cfg = () => store.get("net", null);   // {host,user,pass,id}
+    const T = (id, x) => `kesgarage/${id}/${x}`;
+    function loadLib() {
+      if (window.mqtt) return Promise.resolve();
+      return new Promise((ok, ko) => {
+        const sc = document.createElement("script");
+        sc.src = "https://cdn.jsdelivr.net/npm/mqtt@5/dist/mqtt.min.js";
+        sc.onload = ok; sc.onerror = () => ko(new Error("sin internet"));
+        document.head.appendChild(sc);
+      });
+    }
+    async function start() {
+      const c = cfg();
+      if (!c || !c.host || !c.user || !c.pass || !c.id || cli || starting || S.demo || rx) return;
+      starting = true;
+      try { await loadLib(); } catch { starting = false; return; }
+      starting = false;
+      if (rx) return;
+      cli = mqtt.connect(`wss://${c.host}:8884/mqtt`, { username: c.user, password: c.pass, clientId: "app-" + Math.random().toString(16).slice(2, 10), reconnectPeriod: 5000, connectTimeout: 10000, clean: true });
+      if (S.link === "off") { S.link = "conn"; S.via = "net"; render(); }
+      cli.on("connect", () => {
+        cli.subscribe([T(c.id, "out"), T(c.id, "online")], { qos: 0 });
+      });
+      cli.on("message", (topic, buf) => {
+        const txt = buf.toString();
+        if (topic.endsWith("/online")) {
+          onlineSeen = txt === "1";
+          if (onlineSeen && !rx) {
+            if (S.link !== "on" || S.via !== "net") {
+              S.link = "on"; S.via = "net"; closeOv("ovConnect"); render();
+              const saved = store.get("pin", null);
+              if (saved && !opt.askPin) { pinTry = saved; send("AUTH " + saved); } else openPin();
+            }
+            clearInterval(pingT); pingT = setInterval(() => S.auth && send("PING"), 20000);
+          } else if (!onlineSeen && S.via === "net") {
+            S.link = "off"; S.auth = false; render();
+            toast("El coche no tiene conexión a internet ahora mismo", "warn");
+          }
+          return;
+        }
+        if (S.via !== "net" || rx) return;
+        txt.split("\n").forEach(l => { l = l.trim(); if (l) onLine(l); });
+      });
+      cli.on("error", (e) => { if (/auth|Not authorized|Bad user/i.test(e.message || "")) { toast("Servidor: usuario o contraseña incorrectos", "err"); stop(); } });
+      cli.on("close", () => { if (S.via === "net" && S.link === "on") { S.link = "conn"; S.auth = false; render(); } });
+    }
+    function stop() {
+      clearInterval(pingT); pingT = null;
+      if (cli) { try { cli.end(true); } catch {} cli = null; }
+      if (S.via === "net") S.via = "ble";
+    }
+    function send(cmd) {
+      const c = cfg();
+      if (!cli || !c) return Promise.resolve();
+      const pin = pinTry || store.get("pin", "") || "";
+      cli.publish(T(c.id, "cmd"), pin + "\n" + cmd, { qos: 0 });
+      return Promise.resolve();
+    }
+    function saveId(id) { const c = cfg() || {}; if (c.id !== id) { c.id = id; store.set("net", c); } }
+    return { start, stop, send, saveId, configured: () => { const c = cfg(); return !!(c && c.host && c.user && c.pass && c.id); } };
+  })();
+
+  function renderNet() {
+    const n = S.net;
+    if (!n) return;
+    if (document.activeElement !== $("nSsid") && !$("nSsid").value) $("nSsid").value = n.ssid || "";
+    if (document.activeElement !== $("nHost") && !$("nHost").value) $("nHost").value = n.host || "";
+    if (document.activeElement !== $("nUser") && !$("nUser").value) $("nUser").value = n.user || "";
+    $("nPass").placeholder = n.hasPass ? "Contraseña de la Wi-Fi (guardada)" : "Contraseña de la Wi-Fi";
+    $("nMPass").placeholder = n.hasMPass ? "Contraseña del servidor (guardada)" : "Contraseña del servidor";
+    $("netSt").textContent = !n.en ? "Internet desactivado" :
+      (n.wifi ? `Wi-Fi conectada (${n.rssi} dBm, ${n.ip})` : "Buscando la Wi-Fi…") + " · " +
+      (n.mqtt ? "servidor conectado ✓" : n.wifi ? "conectando al servidor…" : "sin servidor") + ` · ID ${n.id}`;
+  }
+  const wait = (ms) => new Promise(r => setTimeout(r, ms));
+  $("btnNetSave").onclick = async () => {
+    if (S.via !== "ble" || !rx || !S.auth) { toast("Para configurar internet conecta por Bluetooth", "warn"); return; }
+    const v = (id) => $(id).value.trim();
+    if (!v("nSsid") || !v("nHost") || !v("nUser")) { toast("Rellena la red, el servidor y el usuario", "warn"); return; }
+    const host = v("nHost").replace(/^\w+:\/\//, "").replace(/[:\/].*$/, "");
+    await send("NET SSID " + v("nSsid")); await wait(150);
+    if ($("nPass").value) { await send("NET PASS " + $("nPass").value); await wait(150); }
+    await send("NET HOST " + host); await wait(150);
+    await send("NET USER " + v("nUser")); await wait(150);
+    if ($("nMPass").value) { await send("NET MPASS " + $("nMPass").value); await wait(150); }
+    await send("NET ON");
+    const c = store.get("net", {}) || {};
+    c.host = host; c.user = v("nUser"); if ($("nMPass").value) c.pass = $("nMPass").value;
+    if (S.net && S.net.id) c.id = S.net.id;
+    store.set("net", c);
+    $("nPass").value = ""; $("nMPass").value = "";
+    toast("Guardado. La placa se está conectando…", "ok");
+  };
+  $("btnNetOff").onclick = () => {
+    if (S.via !== "ble" || !rx || !S.auth) { toast("Para apagar internet conecta por Bluetooth", "warn"); return; }
+    send("NET OFF");
+  };
   // ---------- Salir ----------
   function exitApp() {
     const running = S.st && /MARCHA|ARRANC|PRECAL/i.test(JSON.stringify(S.st.st || ""));
@@ -873,7 +1000,7 @@
 
   // App instalable (Android / iPhone)
   // ---------- Actualizaciones de la app ----------
-  const APP_VER = "1.4";
+  const APP_VER = "1.5";
   $("appVer").textContent = APP_VER;
   let swReg = null;
   if ("serviceWorker" in navigator && location.protocol === "https:") {
