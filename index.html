@@ -24,6 +24,10 @@
     --r:16px; --safe-b: env(safe-area-inset-bottom, 0px); --safe-t: env(safe-area-inset-top, 0px);
   }
   * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  /* Sin menú de Chrome al dejar el dedo (descargar imagen, enviar a tus dispositivos...) */
+  body { -webkit-touch-callout:none; -webkit-user-select:none; user-select:none; }
+  input, textarea { -webkit-touch-callout:default; -webkit-user-select:text; user-select:text; }
+  img { -webkit-user-drag:none; pointer-events:none; }
   html,body { margin:0; height:100%; background:var(--bg); color:var(--fg);
     font:15px/1.4 "Exo 2", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; overscroll-behavior:none; }
   body { background:
@@ -790,6 +794,8 @@
 
   // App instalable (Android / iPhone)
   if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(()=>{});
+  // Bloquea el menú de mantener pulsado, salvo en los campos de texto
+  document.addEventListener("contextmenu", e => { if (!e.target.closest("input, textarea")) e.preventDefault(); });
 </script>
 </body>
 </html>
