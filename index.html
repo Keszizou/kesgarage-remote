@@ -324,8 +324,8 @@
         <small class="mt" style="display:block">Wi-Fi: nombre de la red</small>
         <input type="text" id="nSsid" placeholder="Ej.: MiWifi_Casa" autocomplete="off">
         <input class="mt" type="password" id="nPass" placeholder="Contraseña de la Wi-Fi" autocomplete="new-password">
-        <small class="mt" style="display:block">Servidor (HiveMQ Cloud)</small>
-        <input type="text" id="nHost" placeholder="xxxxxxxx.s1.eu.hivemq.cloud" autocomplete="off" autocapitalize="off">
+        <small class="mt" style="display:block">Servidor MQTT (EMQX Cloud)</small>
+        <input type="text" id="nHost" placeholder="xxxxxxxx.ala.eu-central-1.emqxsl.com" autocomplete="off" autocapitalize="off">
         <input class="mt" type="text" id="nUser" placeholder="Usuario del servidor" autocomplete="off" autocapitalize="off">
         <input class="mt" type="password" id="nMPass" placeholder="Contraseña del servidor" autocomplete="new-password">
         <div style="display:flex;gap:8px" class="mt">
@@ -907,7 +907,7 @@
       try { await loadLib(); } catch { starting = false; return; }
       starting = false;
       if (rx) return;
-      cli = mqtt.connect(`wss://${c.host}:8884/mqtt`, { username: c.user, password: c.pass, clientId: "app-" + Math.random().toString(16).slice(2, 10), reconnectPeriod: 5000, connectTimeout: 10000, clean: true });
+      cli = mqtt.connect(`wss://${c.host}:${/hivemq/i.test(c.host) ? 8884 : 8084}/mqtt`, { username: c.user, password: c.pass, clientId: "app-" + Math.random().toString(16).slice(2, 10), reconnectPeriod: 5000, connectTimeout: 10000, clean: true });
       if (S.link === "off") { S.link = "conn"; S.via = "net"; render(); }
       cli.on("connect", () => {
         cli.subscribe([T(c.id, "out"), T(c.id, "online")], { qos: 0 });
@@ -1000,7 +1000,7 @@
 
   // App instalable (Android / iPhone)
   // ---------- Actualizaciones de la app ----------
-  const APP_VER = "1.5";
+  const APP_VER = "1.5.1";
   $("appVer").textContent = APP_VER;
   let swReg = null;
   if ("serviceWorker" in navigator && location.protocol === "https:") {
